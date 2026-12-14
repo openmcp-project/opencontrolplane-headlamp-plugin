@@ -46,11 +46,29 @@ registerRoute({
 });
 
 // Redirect the cluster root to the OCP overview page.
+// Headlamp uses path-based routing on web (/c/<cluster>/...) but hash-based
+// routing in the desktop app (file://.../index.html#/c/<cluster>/). Reading the
+// cluster prefix from window.location.pathname therefore finds nothing on
+// desktop, and window.location.replace() then navigates to a bogus file:// path,
+// leaving a blank screen. Detect the routing mode and use the matching source
+// and navigation method.
 function ClusterRootRedirect() {
   useEffect(() => {
-    const match = window.location.pathname.match(/^(\/c\/[^/]+)/);
-    const clusterPrefix = match ? match[1] : '';
-    window.location.replace(`${clusterPrefix}/ocp/overview`);
+    const isHashRouting =
+      window.location.protocol === 'file:' || window.location.hash.startsWith('#/');
+    const routePath = isHashRouting
+      ? window.location.hash.replace(/^#/, '')
+      : window.location.pathname;
+
+    const match = routePath.match(/^(\/c\/[^/]+)/);
+    if (!match) return;
+    const target = `${match[1]}/ocp/overview`;
+
+    if (isHashRouting) {
+      window.location.hash = `#${target}`;
+    } else {
+      window.location.replace(target);
+    }
   }, []);
   return null;
 }
