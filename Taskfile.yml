@@ -9,7 +9,7 @@ tasks:
   dev:
     desc: "Build this plugin + bootstrap local Headlamp kind cluster (delegates to ui-frontend). Usage: task dev"
     cmds:
-      - task -d ../ui-frontend headlamp:setup
+      - task -d ../ui-frontend headlamp:dev
 
   update:
     desc: "Build this plugin and hot-sync only OCP plugin into the running headlamp-dev pod. Usage: task update"
