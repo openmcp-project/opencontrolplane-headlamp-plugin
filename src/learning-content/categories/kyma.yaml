@@ -1,0 +1,101 @@
+id: kyma
+title: Kyma
+description: Provision a managed Kyma runtime on SAP BTP and deploy a workload to it.
+order: 4
+
+tutorials:
+  - id: create-kyma-deploy-workload
+    title: Create a Kyma Cluster and Deploy a Workload
+    description: Provision a Kyma runtime from a subaccount with Crossplane, then deploy your first workload to it.
+    order: 1
+    steps:
+      - id: prerequisites
+        title: Prerequisites
+        content: |
+          ## Prerequisites
+
+          This tutorial builds on the **Crossplane Essentials** path. You'll need:
+
+          - The **BTP provider** installed and healthy.
+          - An authenticated **ProviderConfig** for your Global Account.
+          - A **Subaccount** with the Kyma environment entitlement assigned.
+
+          Kyma is a fully managed Kubernetes runtime on SAP BTP. With Crossplane you declare a `KymaEnvironment` and the provider provisions the runtime for you.
+
+      - id: define-kyma-environment
+        title: Define the KymaEnvironment
+        content: |
+          ## Define the KymaEnvironment
+
+          Create a `KymaEnvironment` referencing your subaccount. Pick the `planName` your subaccount is entitled to (for example `azure` or `aws`), and the region through provisioning parameters:
+
+          ```yaml
+          apiVersion: environment.btp.sap.crossplane.io/v1alpha1
+          kind: KymaEnvironment
+          metadata:
+            name: my-kyma
+          spec:
+            forProvider:
+              planName: azure
+              parameters:
+                name: my-kyma
+                region: westeurope
+              subaccountRef:
+                name: my-subaccount
+            providerConfigRef:
+              name: default
+          ```
+
+          > The `parameters` field is not secret — never put sensitive values there.
+
+      - id: apply-and-wait
+        title: Apply and wait for the runtime
+        content: |
+          ## Apply the manifest
+
+          ```bash
+          kubectl apply -f kyma-environment.yaml
+          ```
+
+          ## Wait for it to become ready
+
+          ```bash
+          kubectl get kymaenvironment.environment.btp.sap.crossplane.io my-kyma --watch
+          ```
+
+          Provisioning a Kyma runtime takes several minutes. When `READY` and `SYNCED` are both `True`, the runtime exists and its dashboard URL and kubeconfig are available in the resource status. Then press **Check** below.
+
+      - id: deploy-workload
+        title: Deploy a workload to Kyma
+        content: |
+          ## Deploy a workload to Kyma
+
+          The Kyma runtime is a **separate Kubernetes cluster** with its own API server and kubeconfig — not your control plane. Retrieve its kubeconfig, then deploy to it directly.
+
+          1. Get the Kyma dashboard URL / kubeconfig from the environment status:
+
+             ```bash
+             kubectl describe kymaenvironment.environment.btp.sap.crossplane.io my-kyma
+             ```
+
+          2. Point `kubectl` at the Kyma cluster's kubeconfig, then deploy a sample workload:
+
+             ```bash
+             export KUBECONFIG=./kyma-kubeconfig.yaml
+             kubectl create deployment hello-kyma --image=nginxdemos/hello
+             kubectl expose deployment hello-kyma --port=80
+             kubectl get pods --watch
+             ```
+
+          When the pod is `Running`, your workload is live on Kyma.
+
+          > **Note:** this step runs against the Kyma cluster, not your control plane, so the automatic **Check** below only verifies that the `KymaEnvironment` is ready — the in-cluster deployment you confirm yourself with `kubectl get pods` above.
+    verify:
+      apiVersion: environment.btp.sap.crossplane.io/v1alpha1
+      kind: KymaEnvironment
+      name: my-kyma
+      conditions:
+        - type: Ready
+          status: "True"
+        - type: Synced
+          status: "True"

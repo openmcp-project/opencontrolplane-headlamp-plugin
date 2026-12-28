@@ -34,7 +34,7 @@ export const expandedCellStyle: React.CSSProperties = {
   padding: '12px 24px',
 };
 export const loadingVersionStyle = (tokens: HorizonTokens): React.CSSProperties => ({ color: tokens.label, fontSize: 12, fontFamily: 'inherit' });
-export const pageStyle: React.CSSProperties = { padding: 24, maxWidth: 800 };
+export const pageStyle: React.CSSProperties = { padding: 24, width: '100%', boxSizing: 'border-box' };
 export const titleStyle: React.CSSProperties = { fontSize: 24, fontWeight: 700, margin: 0 };
 
 export const headerRowStyle = (tokens: HorizonTokens): React.CSSProperties => ({
