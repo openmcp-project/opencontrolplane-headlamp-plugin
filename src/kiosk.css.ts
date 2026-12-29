@@ -60,11 +60,6 @@ export function kioskCss(_scheme: ColorScheme = 'light'): string {
       display: none !important;
     }
 
-    /* ── Hide structural cluster-error box inside <main> ── */
-    main > [class*="MuiBox-root"]:not(:has([class*="MuiPaper"])):not(:has(h1)):not(:has(table)):not(:has(nav)) {
-      display: none !important;
-    }
-
     /* ── Card radius follows the Horizon corner radius ── */
     [class*="MuiPaper-root"][class*="MuiCard-root"],
     [class*="MuiPaper-elevation"] {

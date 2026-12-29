@@ -97,9 +97,12 @@ export function applyOCPStyles() {
     (el as HTMLElement).style.setProperty('display', 'none', 'important');
   });
 
-  // Suppress text-matched cluster-error banners inside <main>
+  // Suppress text-matched cluster-error banners inside <main> — but only when
+  // there is other content to show. If the banner is the ONLY thing in <main>
+  // (e.g. a full-page auth/connection error), hiding it would leave a blank
+  // screen, so we leave it visible.
   const main = document.querySelector('main');
-  if (main) {
+  if (main && main.children.length > 1) {
     Array.from(main.children).forEach((el) => {
       const text = (el as HTMLElement).textContent || '';
       if (text.includes('Something went wrong') || text.includes('Lost connection')) {
