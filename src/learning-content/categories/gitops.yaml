@@ -1,0 +1,296 @@
+id: gitops
+title: GitOps
+description: Manage your control plane declaratively from Git using Flux and Kustomize.
+order: 2
+
+tutorials:
+  - id: gitops-install-flux
+    title: Install Flux
+    description: Deploy the Flux GitOps toolkit into your cluster — the engine that will keep your config in sync with Git.
+    order: 1
+    steps:
+      - id: install-via-services
+        title: Install via the Services tab
+        content: |
+          ## Install Flux
+
+          Flux is a set of controllers that continuously reconcile your cluster state with whatever is committed to a Git repository. Once installed, Flux watches for changes and applies them automatically.
+
+          ## Install via the Services tab
+
+          This plugin manages service installations for you. Navigate to the **Services** tab on this page, find **Flux** in the component list, and click **Install**.
+
+          The wizard provisions Flux onto your control plane using the correct version and configuration for your setup.
+
+      - id: verify-install
+        title: Verify the installation
+        content: |
+          ## Verify the installation
+
+          Once the wizard completes, confirm the controllers are running:
+
+          ```bash
+          kubectl get pods -n flux-system
+          ```
+
+          You should see all four controllers reach `Running`:
+
+          ```
+          source-controller-...        1/1   Running
+          kustomize-controller-...     1/1   Running
+          helm-controller-...          1/1   Running
+          notification-controller-...  1/1   Running
+          ```
+
+      - id: optional-cli
+        title: Optional — Install the Flux CLI
+        content: |
+          ## Optional — Install the Flux CLI
+
+          The CLI provides helpful commands for inspecting and triggering reconciliations:
+
+          ```bash
+          # macOS
+          brew install fluxcd/tap/flux
+          ```
+
+          ```bash
+          flux check
+          ```
+    verify:
+      apiVersion: apps/v1
+      kind: Deployment
+      namespace: flux-system
+      labelSelector:
+        app.kubernetes.io/part-of: flux
+
+  - id: gitops-add-git-repo
+    title: Add your First Git Repository
+    description: Tell Flux where your config lives by creating a GitRepository source that points to your Git repo.
+    order: 2
+    dependsOn: [gitops-install-flux]
+    steps:
+      - id: create-git-secret
+        title: Create a Secret with your Git credentials
+        content: |
+          ## Create a Secret with your Git credentials
+
+          For private repositories, create a deploy key or token secret:
+
+          ```bash
+          flux create secret git ocp-git-auth \
+            --url=https://github.com/<your-org>/<your-repo> \
+            --username=git \
+            --password=<your-token> \
+            --namespace=flux-system
+          ```
+
+          For public repositories, skip this step.
+
+      - id: create-gitrepository
+        title: Create the GitRepository
+        content: |
+          ## Create the GitRepository
+
+          ```yaml
+          apiVersion: source.toolkit.fluxcd.io/v1
+          kind: GitRepository
+          metadata:
+            name: ocp-config
+            namespace: flux-system
+          spec:
+            interval: 1m
+            url: https://github.com/<your-org>/<your-repo>
+            ref:
+              branch: main
+          ```
+
+          ```bash
+          kubectl apply -f git-repository.yaml
+          ```
+
+      - id: check-sync
+        title: Check the sync status
+        content: |
+          ## Check the sync status
+
+          ```bash
+          flux get source git
+          ```
+
+          `READY: True` means Flux successfully pulled the repository and stored a local artifact.
+
+          ## Trigger a manual sync
+
+          ```bash
+          flux reconcile source git ocp-config
+          ```
+    verify:
+      apiVersion: source.toolkit.fluxcd.io/v1
+      kind: GitRepository
+
+  - id: gitops-first-kustomization
+    title: Deploy with a Kustomization
+    description: Create a Flux Kustomization that continuously applies your OCP manifests from Git — with drift correction built in.
+    order: 3
+    dependsOn: [gitops-add-git-repo]
+    steps:
+      - id: organise-manifests
+        title: Organise your manifests in Git
+        content: |
+          ## Organise your manifests in Git
+
+          Place your BTP Provider, ProviderConfig, and Subaccount YAMLs under a dedicated path in your repo:
+
+          ```
+          ocp/
+            provider-btp.yaml
+            provider-config.yaml
+            subaccount.yaml
+          ```
+
+      - id: create-kustomization
+        title: Create the Kustomization
+        content: |
+          ## Create the Kustomization
+
+          ```yaml
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: ocp-manifests
+            namespace: flux-system
+          spec:
+            interval: 5m
+            path: ./ocp
+            prune: true
+            sourceRef:
+              kind: GitRepository
+              name: ocp-config
+            timeout: 2m
+          ```
+
+          ```bash
+          kubectl apply -f kustomization.yaml
+          ```
+
+      - id: watch-and-drift
+        title: Watch reconciliation and test drift correction
+        content: |
+          ## Watch the first reconciliation
+
+          ```bash
+          flux get kustomizations --watch
+          ```
+
+          ## Test drift correction
+
+          Delete a resource Flux manages:
+
+          ```bash
+          kubectl delete provider provider-btp
+          ```
+
+          Within the next reconciliation interval Flux recreates it automatically.
+
+          ## Force an immediate reconcile
+
+          ```bash
+          flux reconcile kustomization ocp-manifests --with-source
+          ```
+    verify:
+      apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+
+  - id: gitops-multi-environment
+    title: Template Across Environments
+    description: Use Kustomize overlays to maintain dev, staging, and production variants of your OCP config from a single base.
+    order: 4
+    dependsOn: [gitops-first-kustomization]
+    steps:
+      - id: repo-structure
+        title: Repository structure
+        content: |
+          ## Template Across Environments
+
+          Most teams have nearly identical configs across environments but with small differences — region, subdomain, resource names. Kustomize overlays let you define a base once and patch only what changes per environment.
+
+          ## Repository structure
+
+          ```
+          ocp/
+            base/
+              kustomization.yaml
+              subaccount.yaml
+              provider-config.yaml
+            overlays/
+              dev/
+                kustomization.yaml
+                subaccount-patch.yaml
+              prod/
+                kustomization.yaml
+                subaccount-patch.yaml
+          ```
+
+      - id: create-base
+        title: Create the base
+        content: |
+          ## Create the base
+
+          ```yaml
+          # ocp/base/kustomization.yaml
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - subaccount.yaml
+            - provider-config.yaml
+          ```
+
+      - id: create-overlays
+        title: Create overlays
+        content: |
+          ## Create overlays
+
+          ```yaml
+          # ocp/overlays/dev/kustomization.yaml
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources:
+            - ../../base
+          patches:
+            - path: subaccount-patch.yaml
+          ```
+
+      - id: per-env-kustomization
+        title: Create a Flux Kustomization per environment
+        content: |
+          ## Create a Flux Kustomization per environment
+
+          ```yaml
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: ocp-dev
+            namespace: flux-system
+          spec:
+            interval: 5m
+            path: ./ocp/overlays/dev
+            prune: true
+            sourceRef:
+              kind: GitRepository
+              name: ocp-config
+          ```
+
+          Repeat for `ocp-prod` pointing to `./ocp/overlays/prod`.
+
+          ## Preview before applying
+
+          ```bash
+          kubectl kustomize ocp/overlays/dev
+          kubectl kustomize ocp/overlays/prod
+          ```
+
+          Compare the rendered output to confirm only the expected fields differ.
+    verify:
+      apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization

@@ -1,0 +1,324 @@
+id: crossplane-essentials
+title: Crossplane Essentials
+description: Learn to provision and manage SAP BTP resources declaratively using Crossplane.
+order: 1
+
+tutorials:
+  - id: install-btp-provider
+    title: Install BTP Provider
+    description: Install the SAP BTP Crossplane provider to enable declarative provisioning of BTP resources from your control plane.
+    order: 1
+    steps:
+      - id: ensure-crossplane
+        title: Ensure Crossplane is installed
+        content: |
+          ## Ensure Crossplane is installed
+
+          The BTP provider is installed as a Crossplane provider, so Crossplane must be present first. Open the **Services** tab and check the **Crossplane** component. If it isn't installed yet, install it from there before continuing.
+
+      - id: install-via-onboarding
+        title: Install the BTP provider from the onboarding wizard
+        content: |
+          ## Install the BTP provider from the onboarding wizard
+
+          Install the provider through the control plane's onboarding UI — the platform takes care of the underlying `Provider` and its runtime configuration for you, so there's no manifest to apply by hand.
+
+          1. On the **Crossplane** component, open the install wizard — click **Install Crossplane** if Crossplane isn't set up yet, or **Edit** if it already is.
+          2. Pick a **Crossplane version** at the top of the wizard.
+          3. In the **Providers** section, find and tick **btp**, then choose a provider version.
+          4. Click **Install Crossplane** (or **Apply Changes** when editing) to submit.
+
+          The platform reconciles your selection and provisions the BTP provider on the control plane — including the deployment runtime configuration and image pull settings. This replaces the old manual workflow of applying a `Provider` manifest with `kubectl`.
+
+      - id: wait-healthy
+        title: Wait for the provider to become healthy
+        content: |
+          ## Wait for the provider to become healthy
+
+          Provisioning takes a short while. You can watch progress from the **Services** tab, or from the command line:
+
+          ```bash
+          kubectl get providers.v1.pkg.crossplane.io provider-btp --watch
+          ```
+
+          Both `INSTALLED` and `HEALTHY` must be `True` before proceeding. Then press **Check** below.
+
+          **Note:** use the fully-qualified name `providers.v1.pkg.crossplane.io`. The short form `kubectl get providers` is ambiguous — if Flux is also installed it resolves to Flux's `providers.notification.toolkit.fluxcd.io` instead, and you'll see a confusing `NotFound` error.
+    verify:
+      apiVersion: pkg.crossplane.io/v1
+      kind: Provider
+      name: provider-btp
+      conditions:
+        - type: Installed
+          status: "True"
+        - type: Healthy
+          status: "True"
+
+  - id: authenticate-global-account
+    title: Authenticate Global Account
+    description: Create a ProviderConfig that holds your BTP Global Account credentials, enabling the provider to act on your behalf.
+    order: 2
+    dependsOn: [install-btp-provider]
+    steps:
+      - id: create-secret
+        title: Create a Secret with your BTP credentials
+        content: |
+          ## Create a Secret with your BTP service account credentials
+
+          ```yaml
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: btp-creds
+            namespace: crossplane-system
+          type: Opaque
+          stringData:
+            credentials: |
+              {
+                "clientid": "<your-client-id>",
+                "clientsecret": "<your-client-secret>",
+                "tokenurl": "https://<subdomain>.authentication.<region>.hana.ondemand.com/oauth/token",
+                "smurl": "https://service-manager.<region>.hana.ondemand.com"
+              }
+          ```
+
+      - id: create-providerconfig
+        title: Create the ProviderConfig
+        content: |
+          ## Create the ProviderConfig
+
+          ```yaml
+          apiVersion: account.btp.sap.crossplane.io/v1beta1
+          kind: ProviderConfig
+          metadata:
+            name: default
+          spec:
+            credentials:
+              source: Secret
+              secretRef:
+                namespace: crossplane-system
+                name: btp-creds
+                key: credentials
+          ```
+
+      - id: apply-and-check
+        title: Apply and verify
+        content: |
+          ## Apply both resources
+
+          ```bash
+          kubectl apply -f btp-creds.yaml
+          kubectl apply -f provider-config.yaml
+          ```
+
+          ## Check the ProviderConfig status
+
+          ```bash
+          kubectl get providerconfig default
+          ```
+    verify:
+      apiVersion: account.btp.sap.crossplane.io/v1beta1
+      kind: ProviderConfig
+      conditions:
+        - type: Ready
+          status: "True"
+
+  - id: create-subaccount
+    title: Create Subaccount
+    description: Provision a BTP Subaccount declaratively using a Crossplane managed resource — no BTP cockpit clicks required.
+    order: 3
+    dependsOn: [authenticate-global-account]
+    steps:
+      - id: define-subaccount
+        title: Define the Subaccount
+        content: |
+          ## Define the Subaccount
+
+          ```yaml
+          apiVersion: account.btp.sap.crossplane.io/v1alpha1
+          kind: Subaccount
+          metadata:
+            name: my-subaccount
+          spec:
+            forProvider:
+              displayName: My Subaccount
+              region: eu10
+              subdomain: my-unique-subdomain
+              betaEnabled: false
+            providerConfigRef:
+              name: default
+          ```
+
+      - id: apply-subaccount
+        title: Apply and watch it provision
+        content: |
+          ## Apply the manifest
+
+          ```bash
+          kubectl apply -f subaccount.yaml
+          ```
+
+          ## Watch it provision
+
+          ```bash
+          kubectl get subaccount my-subaccount --watch
+          ```
+
+          After a short while, the `READY` and `SYNCED` columns will both show `True`.
+
+      - id: inspect-subaccount
+        title: Inspect the status
+        content: |
+          ## Inspect the status
+
+          ```bash
+          kubectl describe subaccount my-subaccount
+          ```
+
+          The `Status.AtProvider` section will contain the BTP-assigned subaccount ID and other metadata.
+    verify:
+      apiVersion: account.btp.sap.crossplane.io/v1alpha1
+      kind: Subaccount
+      conditions:
+        - type: Ready
+          status: "True"
+        - type: Synced
+          status: "True"
+
+  - id: create-service-instance-binding
+    title: Create a Service Instance and Binding
+    description: Provision a BTP service instance from your subaccount and bind it to obtain credentials — all declaratively.
+    order: 4
+    dependsOn: [create-subaccount]
+    steps:
+      - id: define-service-instance
+        title: Define the ServiceInstance
+        content: |
+          ## Define the ServiceInstance
+
+          A `ServiceInstance` provisions a service from the BTP Service Manager inside your subaccount. Create one that references the subaccount from the previous tutorial and selects a service offering and plan (replace the offering/plan with the service you want):
+
+          ```yaml
+          apiVersion: account.btp.sap.crossplane.io/v1alpha1
+          kind: ServiceInstance
+          metadata:
+            name: my-service-instance
+          spec:
+            forProvider:
+              name: my-service-instance
+              offeringName: service-manager
+              planName: subaccount-admin
+              subaccountRef:
+                name: my-subaccount
+            providerConfigRef:
+              name: default
+          ```
+
+          `subaccountRef` points at the `Subaccount` you created earlier, so you don't need to paste its ID by hand.
+
+      - id: define-service-binding
+        title: Define the ServiceBinding
+        content: |
+          ## Define the ServiceBinding
+
+          A `ServiceBinding` references the instance and produces the credentials your workloads use to consume it. Use `serviceInstanceRef` to link it to the instance from the previous step:
+
+          ```yaml
+          apiVersion: account.btp.sap.crossplane.io/v1alpha1
+          kind: ServiceBinding
+          metadata:
+            name: my-service-binding
+          spec:
+            forProvider:
+              name: my-service-binding
+              serviceInstanceRef:
+                name: my-service-instance
+              subaccountRef:
+                name: my-subaccount
+            providerConfigRef:
+              name: default
+          ```
+
+      - id: apply-and-watch
+        title: Apply and watch them provision
+        content: |
+          ## Apply both resources
+
+          ```bash
+          kubectl apply -f service-instance.yaml
+          kubectl apply -f service-binding.yaml
+          ```
+
+          ## Watch them provision
+
+          ```bash
+          kubectl get servicebinding.account.btp.sap.crossplane.io my-service-binding --watch
+          ```
+
+          When `READY` and `SYNCED` are both `True`, the binding credentials have been written to the connection secret Crossplane manages for this binding. Then press **Check** below.
+    verify:
+      apiVersion: account.btp.sap.crossplane.io/v1alpha1
+      kind: ServiceBinding
+      name: my-service-binding
+      conditions:
+        - type: Ready
+          status: "True"
+        - type: Synced
+          status: "True"
+
+  - id: experience-self-healing
+    title: Experience Self-healing
+    description: "Witness Crossplane's reconciliation loop in action: delete your Subaccount and watch it automatically come back."
+    order: 5
+    dependsOn: [create-subaccount]
+    steps:
+      - id: confirm-healthy
+        title: Confirm your Subaccount is healthy
+        content: |
+          ## Confirm your Subaccount is healthy
+
+          ```bash
+          kubectl get subaccount my-subaccount
+          ```
+
+      - id: delete-it
+        title: Delete the Subaccount resource
+        content: |
+          ## Delete the Subaccount resource from Kubernetes
+
+          ```bash
+          kubectl delete subaccount my-subaccount
+          ```
+
+          By default, Crossplane uses a `DeletionPolicy: Delete` — so deleting the Kubernetes object also deletes the BTP resource. To observe self-healing without destroying the BTP resource, first set the deletion policy to `Orphan`:
+
+          ```yaml
+          spec:
+            deletionPolicy: Orphan
+          ```
+
+      - id: watch-recreate
+        title: Watch Crossplane recreate it
+        content: |
+          ## Watch Crossplane recreate it
+
+          If you re-apply the manifest after deletion, Crossplane will immediately detect the missing resource and start reconciling:
+
+          ```bash
+          kubectl apply -f subaccount.yaml
+          kubectl get subaccount my-subaccount --watch
+          ```
+
+          ## What you've learned
+
+          - Crossplane continuously compares desired state (your YAML) to actual state (BTP)
+          - Deleting the Kubernetes resource removes the cloud resource (unless `deletionPolicy: Orphan`)
+          - Any external change to the cloud resource is automatically reverted
+    verify:
+      apiVersion: account.btp.sap.crossplane.io/v1alpha1
+      kind: Subaccount
+      conditions:
+        - type: Ready
+          status: "True"
+        - type: Synced
+          status: "True"

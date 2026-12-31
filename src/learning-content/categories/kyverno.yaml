@@ -1,0 +1,198 @@
+id: kyverno
+title: Kyverno
+description: Policy-as-code for your control plane — install Kyverno, write policies, and enforce them.
+order: 3
+
+tutorials:
+  - id: install-kyverno
+    title: Install Kyverno
+    description: Deploy Kyverno into your cluster using Helm — the foundation for all policy enforcement.
+    order: 1
+    steps:
+      - id: install-via-services
+        title: Install via the Services tab
+        content: |
+          ## Install Kyverno
+
+          Kyverno is a Kubernetes-native policy engine. Policies are plain Kubernetes YAML — no new language to learn, no sidecar to configure.
+
+          ## Install via the Services tab
+
+          This plugin manages service installations for you. Navigate to the **Services** tab on this page, find **Kyverno** in the component list, and click **Install**.
+
+          The wizard provisions Kyverno onto your control plane using the correct version and configuration for your setup.
+
+      - id: verify-install
+        title: Verify the installation
+        content: |
+          ## Verify the installation
+
+          Once the wizard completes, confirm the pods are running:
+
+          ```bash
+          kubectl get pods -n kyverno
+          ```
+
+          You should see all four controllers reach `Running`:
+
+          ```
+          kyverno-admission-controller-...    1/1   Running
+          kyverno-background-controller-...   1/1   Running
+          kyverno-cleanup-controller-...      1/1   Running
+          kyverno-reports-controller-...      1/1   Running
+          ```
+
+      - id: optional-cli
+        title: Optional — Install the Kyverno CLI
+        content: |
+          ## Optional — Install the Kyverno CLI
+
+          The CLI lets you test policies locally before applying them to the cluster:
+
+          ```bash
+          brew install kyverno
+          ```
+
+          ```bash
+          kyverno test .
+          ```
+    verify:
+      apiVersion: apps/v1
+      kind: Deployment
+      namespace: kyverno
+      labelSelector:
+        app.kubernetes.io/part-of: kyverno
+
+  - id: create-first-policy
+    title: Create your First Policy
+    description: Write a ClusterPolicy that prevents accidental deletion of BTP Subaccounts.
+    order: 2
+    dependsOn: [install-kyverno]
+    steps:
+      - id: anatomy
+        title: Anatomy of the policy
+        content: |
+          ## Write a Do-Not-Delete Policy
+
+          Kyverno policies intercept API requests via admission webhooks. A `validate` rule with `deny: {}` blocks the request outright and returns a human-readable error.
+
+          ## Anatomy of the policy
+
+          ```yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: deny-subaccount-delete
+            annotations:
+              policies.kyverno.io/title: Protect BTP Subaccounts
+              policies.kyverno.io/description: >
+                Prevents accidental deletion of BTP Subaccount resources.
+          spec:
+            validationFailureAction: Enforce
+            background: false
+            rules:
+              - name: deny-delete
+                match:
+                  any:
+                    - resources:
+                        kinds:
+                          - Subaccount
+                        operations:
+                          - DELETE
+                validate:
+                  message: >
+                    Deleting Subaccounts is not allowed.
+                    Remove the ClusterPolicy first if deletion is intentional.
+                  deny: {}
+          ```
+
+          Key fields:
+
+          - **`validationFailureAction: Enforce`** — the request is rejected with an HTTP 403
+          - **`background: false`** — applies only to new requests, not to existing resources
+          - **`operations: [DELETE]`** — the rule fires only on DELETE, not on create/update
+
+      - id: apply-policy
+        title: Apply the policy
+        content: |
+          ## Apply the policy
+
+          ```bash
+          kubectl apply -f deny-subaccount-delete.yaml
+          ```
+
+          ## Confirm it is ready
+
+          ```bash
+          kubectl get clusterpolicy deny-subaccount-delete
+          ```
+
+          The `READY` column should show `True`.
+    verify:
+      apiVersion: kyverno.io/v1
+      kind: ClusterPolicy
+
+  - id: break-the-policy
+    title: Break the Policy
+    description: Try to delete a protected Subaccount and watch Kyverno block the request in real time.
+    order: 3
+    dependsOn: [create-first-policy]
+    steps:
+      - id: attempt-delete
+        title: Attempt the deletion
+        content: |
+          ## Break the Policy
+
+          Now that the deny-delete policy is active, any attempt to delete a Subaccount will be blocked by Kyverno's admission webhook — before the request even reaches the Kubernetes API.
+
+          ## Attempt the deletion
+
+          ```bash
+          kubectl delete subaccount my-subaccount
+          ```
+
+          You will see an error like:
+
+          ```
+          Error from server: admission webhook "validate.kyverno.svc-fail" denied the request:
+
+          resource Subaccount/default/my-subaccount was blocked due to the following policies
+
+          deny-subaccount-delete:
+            deny-delete: Deleting Subaccounts is not allowed.
+                         Remove the ClusterPolicy first if deletion is intentional.
+          ```
+
+          The Subaccount is untouched. Kyverno returned HTTP 403 to `kubectl` before any controller processed the request.
+
+      - id: audit-trail
+        title: Check the audit trail
+        content: |
+          ## Check the audit trail
+
+          Kyverno records every blocked request as a `PolicyViolation` event:
+
+          ```bash
+          kubectl get events --field-selector reason=PolicyViolation
+          ```
+
+      - id: delete-intentionally
+        title: Delete intentionally
+        content: |
+          ## Delete intentionally
+
+          When you genuinely want to remove the resource, delete the policy first:
+
+          ```bash
+          kubectl delete clusterpolicy deny-subaccount-delete
+          kubectl delete subaccount my-subaccount
+          ```
+
+          ## What you've learned
+
+          - Kyverno webhooks block requests **before** any controller sees them
+          - `Enforce` mode gives an immediate, user-visible error message
+          - Policies should include a clear message and an escape hatch for intentional operations
+    verify:
+      apiVersion: kyverno.io/v1
+      kind: ClusterPolicy
